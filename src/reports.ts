@@ -423,6 +423,9 @@ export class ReportsView {
     const total = laps.reduce((a, l) => a + (l.lap.duration || 0), 0);
     const longest = laps.reduce((best, l) => ((l.lap.duration || 0) > (best.lap.duration || 0) ? l : best), laps[0]);
     const avg = total / laps.length;
+    // Per day that has laps, so untracked days don't drag the average down.
+    const lapDays = new Set(laps.map((l) => l.dayKey)).size;
+    const lapsPerDay = laps.length / lapDays;
     const focusedTotal = laps
       .filter((l) => (l.lap.duration || 0) >= FOCUS_MIN_SECONDS)
       .reduce((a, l) => a + (l.lap.duration || 0), 0);
@@ -447,6 +450,7 @@ export class ReportsView {
         dayKey: longest.dayKey,
       },
       { value: ReportsView.fmtDuration(avg), label: "Average lap" },
+      { value: lapsPerDay.toFixed(1).replace(/\.0$/, ""), label: "Avg laps / day" },
       { value: `${share}%`, label: "Time in focused laps" },
       { value: peakLabel, label: "Peak focus hour" },
     ]
