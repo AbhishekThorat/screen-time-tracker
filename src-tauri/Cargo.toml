@@ -26,7 +26,7 @@ tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-jiff = "0.2"   # local dates and times (replaces chrono, which is unmaintained)
+jiff = "1.1"   # local dates and times (replaces chrono, which is unmaintained)
 objc = "0.2"
 cocoa = "0.25"
 block = "0.1"

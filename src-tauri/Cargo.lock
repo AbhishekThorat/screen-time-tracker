@@ -3079,7 +3079,7 @@ version = "0.1.0"
 dependencies = [
  "block",
  "cocoa",
- "jiff 0.2.46",
+ "jiff 1.1.0",
  "objc",
  "serde",
  "serde_json",
