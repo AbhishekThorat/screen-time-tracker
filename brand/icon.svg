@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Screen Time Tracker icon. Original artwork, MIT licensed with the rest of this repository.
+       A dial for the day, with one lap of it marked in green. Same drawing as
+       scripts/make-icons.py (brand/icon.png); keep the two in step. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7b6cf2"/><stop offset="1" stop-color="#4e3fc4"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#tile)"/>
+  <circle cx="512" cy="512" r="238" fill="none" stroke="#fff" stroke-opacity=".25" stroke-width="64"/>
+  <path d="M593.4 288.4 A238 238 0 0 1 631 718.1" fill="none" stroke="#5fe3a8" stroke-width="64" stroke-linecap="round"/>
+  <g fill="#fff" fill-opacity=".6">
+    <circle cx="512" cy="362" r="16"/><circle cx="662" cy="512" r="16"/>
+    <circle cx="512" cy="662" r="16"/><circle cx="362" cy="512" r="16"/>
+  </g>
+  <circle cx="512" cy="512" r="34" fill="#fff"/>
+</svg>
