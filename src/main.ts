@@ -69,7 +69,7 @@ class ScreenTimeTracker {
             </div>
 
             <!-- Laps Section -->
-            <div class="laps-section" id="laps-section" style="display: none;">
+            <div class="laps-section" id="laps-section" hidden>
               <div class="laps-header">
                 <h3>Today's Laps</h3>
                 <button id="add-lap-btn" class="btn btn-lap btn-small">Start New Lap</button>
@@ -98,16 +98,16 @@ class ScreenTimeTracker {
     const startDayBtn = document.getElementById('start-day-btn');
     const endDayBtn = document.getElementById('end-day-btn');
     const addLapBtn = document.getElementById('add-lap-btn');
-    const testLockBtn = document.getElementById('test-lock-btn');
-    const manualLockBtn = document.getElementById('manual-lock-btn');
-    const manualUnlockBtn = document.getElementById('manual-unlock-btn');
 
     startDayBtn?.addEventListener('click', () => this.startDay());
     endDayBtn?.addEventListener('click', () => this.endDay());
     addLapBtn?.addEventListener('click', () => this.addLap());
-    testLockBtn?.addEventListener('click', () => this.testLockDetection());
-    manualLockBtn?.addEventListener('click', () => this.simulateLock());
-    manualUnlockBtn?.addEventListener('click', () => this.simulateUnlock());
+
+    // The lap list is re-rendered several times a second, so its Stop button is handled
+    // here by delegation rather than by an inline onclick (which the app's CSP blocks).
+    document.getElementById('laps-list')?.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('[data-action="stop-lap"]')) void this.stopLap();
+    });
 
     document.querySelectorAll<HTMLButtonElement>('.view-tab').forEach((tab) => {
       tab.addEventListener('click', () => this.switchView(tab.dataset.view as 'tracker' | 'reports'));
@@ -173,36 +173,6 @@ class ScreenTimeTracker {
     }
   }
 
-  private async testLockDetection(): Promise<void> {
-    try {
-      const result = await invoke<string>('test_screen_lock_detection');
-      this.showNotification(`Lock Detection Test:\n${result}`, 'success');
-    } catch (error) {
-      this.showNotification(`Failed to test lock detection: ${error}`, 'error');
-    }
-  }
-
-  private async simulateLock(): Promise<void> {
-    try {
-      const result = await invoke<string>('handle_screen_lock');
-      this.showNotification(`Simulated Lock: ${result}`, 'success');
-      await this.loadCurrentStatus();
-    } catch (error) {
-      this.showNotification(`Failed to simulate lock: ${error}`, 'error');
-    }
-  }
-
-  private async simulateUnlock(): Promise<void> {
-    try {
-      const result = await invoke<string>('handle_screen_unlock');
-      this.showNotification(`Simulated Unlock: ${result}`, 'success');
-      await this.loadCurrentStatus();
-    } catch (error) {
-      this.showNotification(`Failed to simulate unlock: ${error}`, 'error');
-    }
-  }
-
-
   private async stopLap(): Promise<void> {
     try {
       const result = await invoke<string>('stop_lap');
@@ -218,11 +188,6 @@ class ScreenTimeTracker {
     } catch (error) {
       this.showNotification(`Failed to stop lap: ${error}`, 'error');
     }
-  }
-
-  // Global function for stop button onclick
-  public async stopCurrentLap(): Promise<void> {
-    await this.stopLap();
   }
 
   private async loadCurrentStatus(): Promise<void> {
@@ -398,7 +363,7 @@ class ScreenTimeTracker {
       // Only show stop button if lap has been running for at least 3 seconds
       const canStop = currentLapDuration >= 3;
       const stopButton = canStop
-        ? `<button class="btn btn-stop btn-small" onclick="window.stopCurrentLap()">Stop</button>`
+        ? `<button class="btn btn-stop btn-small" data-action="stop-lap">Stop</button>`
         : `<span class="lap-wait-text">⏳ Wait ${Math.ceil(3 - currentLapDuration)}s to stop</span>`;
 
       lapsHtml += `
@@ -421,16 +386,12 @@ class ScreenTimeTracker {
 
   private showLapsSection(): void {
     const lapsSection = document.getElementById('laps-section');
-    if (lapsSection) {
-      lapsSection.style.display = 'block';
-    }
+    if (lapsSection) lapsSection.hidden = false;
   }
 
   private hideLapsSection(): void {
     const lapsSection = document.getElementById('laps-section');
-    if (lapsSection) {
-      lapsSection.style.display = 'none';
-    }
+    if (lapsSection) lapsSection.hidden = true;
   }
 
   private async startScreenLockMonitoring(): Promise<void> {
@@ -503,12 +464,4 @@ class ScreenTimeTracker {
   }
 }
 
-// Initialize the app
-let tracker: ScreenTimeTracker;
-
-document.addEventListener('DOMContentLoaded', () => {
-  tracker = new ScreenTimeTracker();
-
-  // Make stopCurrentLap available globally
-  (window as any).stopCurrentLap = () => tracker.stopCurrentLap();
-});
+document.addEventListener('DOMContentLoaded', () => new ScreenTimeTracker());

@@ -96,7 +96,7 @@ const CURRENT_SCHEMA_VERSION: u32 = 1;
 // and never changes while that session runs — this is what gives late-night work that
 // crosses midnight to the day it started on.
 fn local_date() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
+    jiff::Zoned::now().date().to_string() // civil dates display as YYYY-MM-DD
 }
 
 fn now_unix() -> u64 {
@@ -125,22 +125,17 @@ fn should_roll_over(date_changed: bool, gap: u64, past_cutoff: bool) -> bool {
 }
 
 // Local calendar date and local hour of a timestamp, used by the backfill below.
+fn local_time_of(ts: u64) -> Option<jiff::Zoned> {
+    let t = jiff::Timestamp::from_second(i64::try_from(ts).ok()?).ok()?;
+    Some(t.to_zoned(jiff::tz::TimeZone::system()))
+}
+
 fn local_date_of(ts: u64) -> String {
-    use chrono::TimeZone;
-    chrono::Local
-        .timestamp_opt(ts as i64, 0)
-        .single()
-        .map(|t| t.format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
+    local_time_of(ts).map(|t| t.date().to_string()).unwrap_or_default()
 }
 
 fn local_hour_of(ts: u64) -> u32 {
-    use chrono::{TimeZone, Timelike};
-    chrono::Local
-        .timestamp_opt(ts as i64, 0)
-        .single()
-        .map(|t| t.hour())
-        .unwrap_or(0)
+    local_time_of(ts).map(|t| t.hour() as u32).unwrap_or(0)
 }
 
 // One-off repair of laps filed under the wrong day, from back when a running app never
@@ -248,14 +243,12 @@ fn merge_records_into_previous(
 
 // Today's DAY_CUTOFF_HOUR as a unix timestamp, in local time.
 fn cutoff_timestamp_today() -> u64 {
-    use chrono::Timelike;
-    chrono::Local::now()
-        .with_hour(DAY_CUTOFF_HOUR)
-        .and_then(|t| t.with_minute(0))
-        .and_then(|t| t.with_second(0))
-        .and_then(|t| t.with_nanosecond(0))
-        .map(|t| t.timestamp().max(0) as u64)
-        .unwrap_or_else(now_unix)
+    let now = jiff::Zoned::now();
+    now.date()
+        .at(DAY_CUTOFF_HOUR as i8, 0, 0, 0)
+        .to_zoned(now.time_zone().clone())
+        .map(|t| t.timestamp().as_second().max(0) as u64)
+        .unwrap_or_else(|_| now_unix())
 }
 
 // Roll the session onto today if the rules above say the previous day is over.
@@ -388,19 +381,25 @@ fn finalize_dangling_lap(day_record: &mut DayRecord, end_ts: u64) {
     day_record.total_duration = day_record.laps.iter().filter_map(|lap| lap.duration).sum();
 }
 
+// Where the history lives. A development build (`yarn tauri dev`, debug assertions on)
+// keeps its own copy in a `dev` subfolder, so working on the app can never rewrite or
+// corrupt the history of the copy you actually use, which shares the same identifier.
+fn data_dir(app_handle: &AppHandle) -> PathBuf {
+    let base = app_handle.path().app_data_dir().unwrap();
+    let dir = if cfg!(debug_assertions) { base.join("dev") } else { base };
+    fs::create_dir_all(&dir).ok();
+    dir
+}
+
 // Get the path to the state file
 fn get_state_file_path(app_handle: &AppHandle) -> PathBuf {
-    let app_data_dir = app_handle.path().app_data_dir().unwrap();
-    fs::create_dir_all(&app_data_dir).ok();
-    app_data_dir.join("state.json")
+    data_dir(app_handle).join("state.json")
 }
 
 // Last known-good snapshot, rewritten on every successful load. It is the fallback if
 // state.json is ever found corrupt (see load_and_initialize).
 fn get_backup_file_path(app_handle: &AppHandle) -> PathBuf {
-    let app_data_dir = app_handle.path().app_data_dir().unwrap();
-    fs::create_dir_all(&app_data_dir).ok();
-    app_data_dir.join("state.backup.json")
+    data_dir(app_handle).join("state.backup.json")
 }
 
 // Read and parse a state file.
@@ -798,89 +797,6 @@ async fn end_day(state: State<'_, AppStateArc>, app_handle: AppHandle) -> Result
 }
 
 #[tauri::command]
-async fn handle_screen_lock(state: State<'_, AppStateArc>) -> Result<String, String> {
-    let mut session_guard = state.current_session.lock().map_err(|e| e.to_string())?;
-    let mut records_guard = state.day_records.lock().map_err(|e| e.to_string())?;
-    
-    if let Some(session) = session_guard.as_mut() {
-        // Skip if already paused (prevent duplicate events)
-        if session.is_paused {
-            return Ok("Already paused".to_string());
-        }
-        
-        let current_time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        
-        // Get actual lap start time from records
-        let lap_start_time = if let Some(day_record) = records_guard.get(&session.day_key) {
-            get_active_lap_start_time(day_record)
-                .unwrap_or(session.current_lap_start_timestamp)
-        } else {
-            session.current_lap_start_timestamp
-        };
-        
-        let lap_duration = finalize_lap_duration(lap_start_time);
-        
-        // End current lap
-        if let Some(day_record) = records_guard.get_mut(&session.day_key) {
-            if let Some(last_lap) = day_record.laps.last_mut() {
-                last_lap.end_time = Some(current_time);
-                last_lap.duration = Some(lap_duration);
-            }
-        }
-        
-        // Mark as paused by system
-        session.is_paused = true;
-        session.user_paused = false; // System paused
-        
-        Ok("Screen locked - timer paused".to_string())
-    } else {
-        Ok("No active session".to_string())
-    }
-}
-
-#[tauri::command]
-async fn handle_screen_unlock(state: State<'_, AppStateArc>) -> Result<String, String> {
-    let mut session_guard = state.current_session.lock().map_err(|e| e.to_string())?;
-    let mut records_guard = state.day_records.lock().map_err(|e| e.to_string())?;
-    
-    if let Some(session) = session_guard.as_mut() {
-        // Skip if already active (prevent duplicate events)
-        if !session.is_paused {
-            return Ok("Already active".to_string());
-        }
-        
-        // Only auto-start if user didn't manually pause
-        if !session.user_paused {
-            let now = Instant::now();
-            let current_time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-            
-            // Start new lap
-            if let Some(day_record) = records_guard.get_mut(&session.day_key) {
-                day_record.laps.push(Lap {
-                    start_time: current_time,
-                    end_time: None,
-                    duration: None,
-                });
-                
-            }
-            
-            // Reset lap tracking
-            session.current_lap_start = now;
-            session.current_lap_start_timestamp = current_time;
-            session.accumulated_seconds = 0;
-            session.last_activity_time = now;
-            session.is_paused = false;
-            
-            Ok("Screen unlocked - new lap started".to_string())
-        } else {
-            Ok("Screen unlocked - session remains paused (user paused)".to_string())
-        }
-    } else {
-        Ok("No active session".to_string())
-    }
-}
-
-#[tauri::command]
 async fn get_current_status(state: State<'_, AppStateArc>) -> Result<Option<CurrentStatus>, String> {
     let mut session_guard = state.current_session.lock().map_err(|e| e.to_string())?;
     let records_guard = state.day_records.lock().map_err(|e| e.to_string())?;
@@ -1106,185 +1022,6 @@ async fn stop_lap(state: State<'_, AppStateArc>) -> Result<String, String> {
 }
 
 
-
-#[tauri::command]
-async fn check_screen_lock_state() -> Result<bool, String> {
-    // Use the same method as the monitoring function
-    check_screen_lock_state_sync()
-}
-
-#[tauri::command]
-async fn test_screen_lock_detection() -> Result<String, String> {
-    // Test all detection methods
-    let mut results = Vec::new();
-    
-    // Method 1: Display sleep check
-    let display_output = Command::new("sh")
-        .arg("-c")
-        .arg("pmset -g ps")
-        .output()
-        .map_err(|e| e.to_string())?;
-    let display_str = String::from_utf8_lossy(&display_output.stdout);
-    results.push(format!("Power state: {}", display_str.trim()));
-    
-    // Method 2: Screen saver check
-    let screensaver_output = Command::new("sh")
-        .arg("-c")
-        .arg("ps aux | grep -E 'ScreenSaverEngine' | grep -v grep")
-        .output()
-        .map_err(|e| e.to_string())?;
-    results.push(format!("Screen saver: {}", if screensaver_output.stdout.is_empty() { "Not running" } else { "Running" }));
-    
-    // Method 3: Login window check
-    let login_output = Command::new("sh")
-        .arg("-c")
-        .arg("ps aux | grep -E 'loginwindow' | grep -v grep | wc -l")
-        .output()
-        .map_err(|e| e.to_string())?;
-    let login_count = String::from_utf8_lossy(&login_output.stdout).trim().parse::<i32>().unwrap_or(0);
-    results.push(format!("Login windows: {}", login_count));
-    
-    // Method 4: Current detection result
-    let current_result = check_screen_lock_state_sync();
-    results.push(format!("Detection result: {}", if current_result.unwrap_or(false) { "LOCKED" } else { "UNLOCKED" }));
-    
-    Ok(results.join("\n"))
-}
-
-
-#[tauri::command]
-async fn handle_system_sleep(state: State<'_, AppStateArc>) -> Result<String, String> {
-    let mut session_guard = state.current_session.lock().map_err(|e| e.to_string())?;
-    let mut records_guard = state.day_records.lock().map_err(|e| e.to_string())?;
-    
-    if let Some(session) = session_guard.as_mut() {
-        let current_time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        
-        // Get actual lap start time from records
-        let lap_start_time = if let Some(day_record) = records_guard.get(&session.day_key) {
-            get_active_lap_start_time(day_record)
-                .unwrap_or(session.current_lap_start_timestamp)
-        } else {
-            session.current_lap_start_timestamp
-        };
-        
-        let lap_duration = finalize_lap_duration(lap_start_time);
-        
-        // End current lap
-        if let Some(day_record) = records_guard.get_mut(&session.day_key) {
-            if let Some(last_lap) = day_record.laps.last_mut() {
-                last_lap.end_time = Some(current_time);
-                last_lap.duration = Some(lap_duration);
-            }
-        }
-        
-        // Mark session as paused
-        session.is_paused = true;
-        
-        Ok("System sleep detected - lap paused".to_string())
-    } else {
-        Ok("No active session".to_string())
-    }
-}
-
-#[tauri::command]
-async fn handle_system_wake(state: State<'_, AppStateArc>) -> Result<String, String> {
-    let mut session_guard = state.current_session.lock().map_err(|e| e.to_string())?;
-    let mut records_guard = state.day_records.lock().map_err(|e| e.to_string())?;
-    
-    if let Some(session) = session_guard.as_mut() {
-        let now = Instant::now();
-        let current_time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        
-        // Start new lap
-        if let Some(day_record) = records_guard.get_mut(&session.day_key) {
-            day_record.laps.push(Lap {
-                start_time: current_time,
-                end_time: None,
-                duration: None,
-            });
-            
-        }
-        
-        // Reset lap tracking
-        session.current_lap_start = now;
-        session.current_lap_start_timestamp = current_time;
-        session.accumulated_seconds = 0;
-        session.last_activity_time = now;
-        session.is_paused = false; // Resume the session
-        
-        Ok("System wake detected - new lap started".to_string())
-    } else {
-        Ok("No active session".to_string())
-    }
-}
-
-#[tauri::command]
-async fn handle_user_logout(state: State<'_, AppStateArc>) -> Result<String, String> {
-    let mut session_guard = state.current_session.lock().map_err(|e| e.to_string())?;
-    let mut records_guard = state.day_records.lock().map_err(|e| e.to_string())?;
-    
-    if let Some(session) = session_guard.as_mut() {
-        let current_time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        
-        // Get actual lap start time from records
-        let lap_start_time = if let Some(day_record) = records_guard.get(&session.day_key) {
-            get_active_lap_start_time(day_record)
-                .unwrap_or(session.current_lap_start_timestamp)
-        } else {
-            session.current_lap_start_timestamp
-        };
-        
-        let lap_duration = finalize_lap_duration(lap_start_time);
-        
-        // End current lap
-        if let Some(day_record) = records_guard.get_mut(&session.day_key) {
-            if let Some(last_lap) = day_record.laps.last_mut() {
-                last_lap.end_time = Some(current_time);
-                last_lap.duration = Some(lap_duration);
-            }
-        }
-        
-        // Mark session as paused
-        session.is_paused = true;
-        
-        Ok("User logout detected - lap paused".to_string())
-    } else {
-        Ok("No active session".to_string())
-    }
-}
-
-#[tauri::command]
-async fn handle_user_login(state: State<'_, AppStateArc>) -> Result<String, String> {
-    let mut session_guard = state.current_session.lock().map_err(|e| e.to_string())?;
-    let mut records_guard = state.day_records.lock().map_err(|e| e.to_string())?;
-    
-    if let Some(session) = session_guard.as_mut() {
-        let now = Instant::now();
-        let current_time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        
-        // Start new lap
-        if let Some(day_record) = records_guard.get_mut(&session.day_key) {
-            day_record.laps.push(Lap {
-                start_time: current_time,
-                end_time: None,
-                duration: None,
-            });
-            
-        }
-        
-        // Reset lap tracking
-        session.current_lap_start = now;
-        session.current_lap_start_timestamp = current_time;
-        session.accumulated_seconds = 0;
-        session.last_activity_time = now;
-        session.is_paused = false; // Resume the session
-        
-        Ok("User login detected - new lap started".to_string())
-    } else {
-        Ok("No active session".to_string())
-    }
-}
 
 // If two consecutive iterations of the 1s monitoring loop are separated by more
 // than this many seconds of wall-clock time, the process was suspended in between
@@ -1600,7 +1337,7 @@ fn check_macos_screen_lock_state() -> Result<bool, String> {
     }
     
     // Method 2: Check for screen saver process
-    let screensaver_output = Command::new("pgrep")
+    let screensaver_output = Command::new("/usr/bin/pgrep") // absolute: never resolved through $PATH
         .arg("-x")
         .arg("ScreenSaverEngine")
         .output()
@@ -1620,7 +1357,7 @@ fn check_macos_screen_lock_state() -> Result<bool, String> {
 // Get system uptime in seconds (macOS)
 #[cfg(target_os = "macos")]
 fn get_system_uptime() -> Result<u64, String> {
-    let output = Command::new("sysctl")
+    let output = Command::new("/usr/sbin/sysctl") // absolute: never resolved through $PATH
         .arg("-n")
         .arg("kern.boottime")
         .output()
@@ -1862,7 +1599,7 @@ async fn start_day_from_notification(state: State<'_, AppStateArc>) -> Result<St
 //
 // The plist is patched rather than rewritten so the plugin stays the single source of
 // truth for the executable path (which differs between a dev run and the installed .app).
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(debug_assertions)))]
 fn ensure_autostart_keepalive() {
     const KEEP_ALIVE: &str = "\t<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n";
 
@@ -1901,20 +1638,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             start_day,
             end_day,
-            handle_screen_lock,
-            handle_screen_unlock,
             get_current_status,
             get_current_day_laps,
             get_all_day_records,
             merge_day_into_previous,
             add_lap,
             stop_lap,
-            check_screen_lock_state,
-            test_screen_lock_detection,
-            handle_system_sleep,
-            handle_system_wake,
-            handle_user_logout,
-            handle_user_login,
             start_day_from_notification,
             show_main_window,
             quit_app
@@ -1932,11 +1661,14 @@ pub fn run() {
             // attached menu opens, and macOS 27 opens the menu itself, so the popover
             // never appeared — the user only saw the Open/Quit menu.
             {
-                let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))
+                // A template image (black on transparent): macOS tints it to match the menu
+                // bar, light or dark. Drawn by scripts/make-icons.py.
+                let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
                     .expect("failed to load tray icon");
 
                 TrayIconBuilder::with_id("tray")
                     .icon(tray_icon)
+                    .icon_as_template(true)
                     .tooltip("Screen Time Tracker")
                     .on_tray_icon_event(|tray, event| {
                         if let TrayIconEvent::Click { button, button_state, rect, .. } = event {
@@ -1950,6 +1682,10 @@ pub fn run() {
             }
 
             // Ensure the app launches automatically when the user logs into the machine.
+            // Release builds only: the plugin rewrites the login item to point at whichever
+            // binary is running, so a dev build would replace the installed app's login item
+            // with a path inside target/debug.
+            #[cfg(not(debug_assertions))]
             {
                 use tauri_plugin_autostart::ManagerExt;
                 let autostart_manager = app.autolaunch();
@@ -2106,14 +1842,31 @@ mod tests {
 
     // --- backfill of history written before the day rolled over -------------
 
+    // Every stored day is keyed by this string; its format must never change, or existing
+    // history would stop matching (state.json keys and the frontend both expect it).
+    #[test]
+    fn day_keys_are_zero_padded_local_dates() {
+        assert_eq!(local_date_of(at(6, 9, 5)), "2026-07-06");
+        assert_eq!(local_hour_of(at(6, 9, 5)), 9);
+        assert_eq!(local_date_of(at(6, 23, 59)), "2026-07-06");
+        assert_eq!(local_date_of(at(7, 0, 0)), "2026-07-07");
+    }
+
+    #[test]
+    fn today_key_has_the_same_shape() {
+        let key = local_date();
+        assert_eq!(key.len(), 10, "{key}");
+        assert!(key.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() }), "{key}");
+    }
+
     // Local wall-clock -> unix, so these tests read as times rather than epoch numbers.
     fn at(day: u32, hh: u32, mm: u32) -> u64 {
-        use chrono::TimeZone;
-        chrono::Local
-            .with_ymd_and_hms(2026, 7, day, hh, mm, 0)
-            .single()
+        jiff::civil::date(2026, 7, day as i8)
+            .at(hh as i8, mm as i8, 0, 0)
+            .to_zoned(jiff::tz::TimeZone::system())
             .unwrap()
-            .timestamp() as u64
+            .timestamp()
+            .as_second() as u64
     }
 
     #[test]

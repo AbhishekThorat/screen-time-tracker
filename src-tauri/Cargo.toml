@@ -1,13 +1,12 @@
 [package]
 name = "screen-time-tracker"
 version = "0.1.0"
-description = "Screen Time Tracker - A desktop application to track screen time usage"
-authors = ["abhishek"]
+description = "A macOS menu-bar app that tracks your screen time, locally"
+authors = ["Abhishek Thorat"]
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/abhishek/screen-time-tracker"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+repository = "https://github.com/AbhishekThorat/screen-time-tracker"
+publish = false
 
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary
@@ -19,17 +18,23 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+# Fewer is better: every crate here ships inside the app. A new one needs a reason in the
+# pull request, and must pass `cargo deny check` (see deny.toml).
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
-tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-chrono = { version = "0.4", features = ["serde"] }
-tokio = { version = "1", features = ["full"] }
+jiff = "0.2"   # local dates and times (replaces chrono, which is unmaintained)
 objc = "0.2"
 cocoa = "0.25"
 block = "0.1"
-notify = "6"
 
+# Built for size: the work happens in a background thread that wakes once a second, so speed
+# isn't the constraint; the download and memory footprint are. Panics stay unwinding.
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"
