@@ -2,16 +2,19 @@
   "name": "screen-time-tracker",
   "private": true,
   "version": "0.1.0",
+  "description": "A macOS menu-bar app that tracks your screen time, locally",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "site": "tsc && tsc -p site && vite build --config site/vite.config.ts",
+    "site:serve": "yarn site && vite preview --config site/vite.config.ts"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-opener": "^2"
+    "@tauri-apps/api": "^2"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
