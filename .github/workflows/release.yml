@@ -1,0 +1,95 @@
+name: release
+# Push a tag like v0.1.0 to build the universal macOS app and publish it as a GitHub release.
+# The website's Download button points at the latest release's Screen-Time-Tracker-mac-universal.zip.
+# Step by step: docs/RELEASING.md.
+#
+# Safety rules for this workflow:
+# - It only runs in AbhishekThorat/screen-time-tracker; a fork's copy of it does nothing.
+# - It runs in the `release` environment, which requires the maintainer's approval and only
+#   accepts `v*` tags (set in Settings → Environments).
+# - The tag must match the version in package.json, tauri.conf.json and Cargo.toml, and the
+#   tagged commit must already be on main, so nothing unreviewed can be released.
+# - Each zip gets a signed build-provenance attestation, so anyone can check it was built here,
+#   from that commit, by this workflow:  gh attestation verify <zip> -R AbhishekThorat/screen-time-tracker
+# - No caches are used (a cache can be poisoned by another workflow run), and no package
+#   install scripts run.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'AbhishekThorat/screen-time-tracker'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write     # create the release
+      id-token: write     # sign the provenance attestation
+      attestations: write # store it
+    env:
+      ZIP: Screen-Time-Tracker-mac-universal.zip
+      BUNDLE: src-tauri/target/universal-apple-darwin/release/bundle/macos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Tag matches the app version
+        run: scripts/check-version.sh "$GITHUB_REF_NAME"
+      - name: Tagged commit is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "$GITHUB_REF_NAME ($GITHUB_SHA) is not on main; refusing to release it"; exit 1; }
+      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: yarn install --frozen-lockfile --ignore-scripts --non-interactive
+      - run: yarn build
+      - run: cargo test --locked
+        working-directory: src-tauri
+      - run: ./node_modules/.bin/tauri build --target universal-apple-darwin --bundles app -- --locked
+      - name: Zip and checksum
+        run: |
+          ditto -c -k --keepParent "$BUNDLE/screen-time-tracker.app" "$ZIP"
+          shasum -a 256 "$ZIP" > "$ZIP.sha256"
+          cat "$ZIP.sha256"
+      - name: App size (budget 6 MiB zipped, universal; 4.6 MB at v0.1.0)
+        shell: bash   # pipefail: an over-budget zip must fail the job, not vanish into tee
+        run: scripts/app-size.sh "$BUNDLE/screen-time-tracker.app" 6144 | tee size.md
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ env.ZIP }}
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          Universal build (Intel and Apple Silicon), macOS 11 or later. Built by this repository's
+          release workflow from commit ${GITHUB_SHA}.
+
+          $(cat size.md)
+
+          **Install:** unzip, move \`screen-time-tracker.app\` to Applications and open it once. It
+          lives in the menu bar and starts at login from then on.
+
+          **Verify the download** (optional): compare \`shasum -a 256 ${ZIP}\` with the
+          \`.sha256\` file, and check where it was built with the GitHub CLI:
+
+              gh attestation verify ${ZIP} -R ${GITHUB_REPOSITORY}
+
+          **Unsigned build:** macOS blocks the first launch. Open System Settings → Privacy &
+          Security and click **Open Anyway** (on older macOS: right-click the app → Open), or run
+          \`xattr -dr com.apple.quarantine /Applications/screen-time-tracker.app\`.
+          EOF
+          gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" \
+            --title "Screen Time Tracker $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

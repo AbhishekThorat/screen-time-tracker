@@ -1,171 +1,138 @@
+<p align="center"><img src="brand/icon.png" width="112" alt=""></p>
+
 # Screen Time Tracker
 
-A lightweight macOS **menu-bar** application for tracking screen time with automatic pause/resume when the screen is locked/unlocked. It lives in the menu bar, launches automatically at login, manages your work day around machine power events, and keeps a full local history of every day you've tracked.
+A small macOS menu-bar app that times the hours you actually spend at your Mac. It starts when
+you log in, pauses when you lock the screen, never counts sleep, and keeps every day you've
+tracked on your own disk.
 
-## Features
+**[Website and live demo](https://abhishekthorat.github.io/screen-time-tracker/)** ·
+**[Download](https://github.com/AbhishekThorat/screen-time-tracker/releases/latest/download/Screen-Time-Tracker-mac-universal.zip)**
+· MIT licensed
 
-- **Menu-bar app**: Lives in the macOS menu bar with no Dock icon. Click the icon for a compact popover; expand to the full window only when you want details
-- **Low footprint**: No window is open by default, so **no webview process runs while idle** (~30 MB vs ~150 MB for an always-open window). The timer isn't an always-running counter — elapsed time is computed on demand from timestamps only while a popover/window is open
-- **Quick-glance popover**: Shows **current lap** and **today's total** side by side, plus Pause/Resume and New Lap; an "Expand full window" button opens the detailed view
-- **Real-time Timer**: Track your daily screen time with a live timer
-- **Automatic Pause/Resume**: Timer automatically pauses when screen is locked and resumes with a new lap when unlocked
-- **Launch at Login**: The app registers itself to start automatically whenever you start your machine
-- **Automatic Day Management**: Your day starts in the background on boot; shutdown ends the day and the next boot starts a fresh one
-- **Resilient to Restarts**: A mid-day restart (e.g. a power cut) continues the same day instead of losing it — time while the machine was off is never counted
-- **Past-midnight aware**: Work that crosses midnight in one continuous session stays credited to the day it started on
-- **Per-day History**: Every tracked day is stored locally with its full lap breakdown and daily total, browsable in the History section
-- **Reports**: A **Reports** tab (loaded on demand) with Week / Month / Year views — KPI cards (total, daily average, days tracked, longest day, current streak), daily/monthly bar charts, average-by-weekday, an active-time-by-hour heatmap, and a GitHub-style yearly calendar. All charts are hand-rolled inline SVG/CSS — no chart library — computed in the frontend from existing per-day data
-- **Lap Tracking**: Each screen unlock creates a new lap, providing a detailed session breakdown
-- **Local-first**: All data lives on your machine (`~/Library/Application Support/screen-time/state.json`) — no server, no account
+The demo on the website is the app's real interface running in your browser on made-up data,
+so you can try the popover, the full window and the reports before installing anything.
 
-## How It Works
+## What it does
 
-1. **Autostart**: The app launches at login (into the menu bar) and automatically starts your day in the background. If you're not working yet, click the menu-bar icon and press Pause.
-2. **Menu bar**: Click the icon for the quick-glance popover (current lap + today's total, Pause/Resume, New Lap). Use **Expand full window** for laps and history. Right-click the icon for Open / Quit.
-3. **Automatic Monitoring**: It monitors screen lock/unlock and sleep/wake events, pausing and resuming tracking accordingly.
-4. **Lap Creation**: Each time you lock/unlock (or resume), a new lap is created within the current day.
-5. **Day Lifecycle**:
-   - **Shutdown** ends your day; the **next day's boot** starts a fresh day.
-   - A **restart on the same day** (e.g. electricity cut) continues your existing day, adding a new lap.
-   - Working **past midnight** in one sitting keeps the credit on the day you started.
-6. **History**: Browse all past days and their laps in the History section, or click **End Day** to finalize the current day early.
+- **Lives in the menu bar.** No Dock icon. Click the icon for a popover with the current lap,
+  today's total, Pause/Resume and New Lap; expand it to the full window for laps and reports.
+- **Times laps, not just days.** Each stretch at the screen is a lap. Locking the screen ends the
+  lap and unlocking starts the next one, unless you paused it yourself.
+- **Never counts sleep.** The lap closes the moment the Mac sleeps, so a closed lid adds nothing.
+- **Puts late nights on the right day.** A day doesn't end at midnight. It ends once the date
+  has changed and you've been away six hours, or at 06:00 if you never stopped. If it guessed
+  wrong, **Merge into previous day** folds a day back into the one before.
+- **Survives restarts.** It starts at login and continues the same day after a restart or a power
+  cut, leaving out the time the Mac was off. If it ever crashes, macOS starts it again.
+- **Reports.** Week, month and year: totals, daily average, longest day, streak, average by
+  weekday, active time by hour, a calendar of the year, and **Focus**: how much of your time is in
+  laps of 25 minutes or more, and when. Click any day for its laps.
+- **Light.** With no window open, no web view runs: just the menu-bar icon and a background thread
+  that checks the screen once a second.
 
-## Technology Stack
+## Private by design
 
-- **Frontend**: TypeScript, HTML5, CSS3
-- **Backend**: Rust with Tauri 2
-- **UI Framework**: Vanilla TypeScript with modern CSS
-- **Data Storage**: Local JSON persistence (`state.json` in the app data directory), retaining full per-day history
-- **Autostart**: `tauri-plugin-autostart` (launch on login)
-- **Menu bar**: Tauri tray icon + on-demand popover / full windows (created when opened, destroyed when closed to keep idle memory low)
+No account, no server, no analytics, no network requests. Your history is one file, with a
+backup next to it:
 
-## Development
+```
+~/Library/Application Support/screen-time/state.json
+```
 
-### Prerequisites
+It doesn't look at what's on the screen, what you type, or which apps you use; it only notices
+whether the screen is locked and whether the Mac is asleep. See [SECURITY.md](SECURITY.md).
 
-- Node.js (v16 or higher)
-- Rust (latest stable)
-- Yarn package manager
+## Install
 
-### Installation
+Requires macOS 11 or later (Intel or Apple Silicon). Either download the app or build it from
+source; building it yourself takes a few minutes and avoids the unsigned-app warning.
 
-1. Clone the repository:
+### Download
+
+1. [Download the latest release](https://github.com/AbhishekThorat/screen-time-tracker/releases/latest/download/Screen-Time-Tracker-mac-universal.zip),
+   unzip it and move `screen-time-tracker.app` to `/Applications`.
+2. The app isn't code-signed yet, so macOS blocks the first launch. Open **System Settings →
+   Privacy & Security** and click **Open Anyway** (on macOS 14 and earlier you can instead
+   right-click the app → **Open** → **Open**), or run:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/screen-time-tracker.app
+   ```
+
+3. Open it once. The icon appears in the menu bar, and from then on it starts at login. Allow
+   notifications if you'd like to be told when a day has been closed for you.
+
+**Checking a download (optional).** Every release is built by this repository's
+[release workflow](.github/workflows/release.yml) from a commit on `main`, never on someone's
+laptop. To confirm your copy is that build, compare its checksum with the release's `.sha256`
+file, and check its signed build provenance with the [GitHub CLI](https://cli.github.com):
 
 ```bash
-git clone <repository-url>
+shasum -a 256 Screen-Time-Tracker-mac-universal.zip
+gh attestation verify Screen-Time-Tracker-mac-universal.zip -R AbhishekThorat/screen-time-tracker
+```
+
+The second command shows the repository, workflow and commit the zip was built from, and fails
+if the file was changed after the build.
+
+### Build from source
+
+You need the Xcode Command Line Tools (`xcode-select --install`), Rust from
+[rustup.rs](https://rustup.rs), Node 18 or later and Yarn 1 (`npm install -g yarn`).
+
+```bash
+git clone https://github.com/AbhishekThorat/screen-time-tracker
 cd screen-time-tracker
-```
-
-2. Install dependencies:
-
-```bash
-yarn install
-```
-
-3. Run the development server:
-
-```bash
-yarn tauri dev
-```
-
-### Building
-
-To build the application for production:
-
-```bash
+yarn install --frozen-lockfile
 yarn tauri build
 ```
 
-This will create platform-specific executables in the `src-tauri/target/release` directory.
+The app is in `src-tauri/target/release/bundle/macos/`. Move it to `/Applications` and open it.
 
-## Usage
+### Uninstall
 
-### Starting a Session
+Choose **Quit** in the popover, delete the app, and delete its login item,
+`~/Library/LaunchAgents/screen-time-tracker.plist`. Your history stays in
+`~/Library/Application Support/screen-time/` until you delete that folder too.
 
-1. Launch the Screen Time Tracker app
-2. Click the "Start Day" button to begin tracking
-3. The timer will start counting your active screen time
-4. The app will automatically detect when you lock/unlock your screen
-
-### During a Session
-
-- **Current Session Timer**: Shows the time for the current lap (since last unlock)
-- **Today's Total Timer**: Shows the cumulative time for the entire day
-- **Automatic Pause**: When you lock your screen, the timer pauses automatically
-- **New Lap**: When you unlock your screen, a new lap starts
-
-### Ending a Session
-
-1. Click the "End Day" button to finish tracking
-2. The session data will be saved
-3. You can view the session details in the History tab
-
-### Today's Laps
-
-- **Current Session**: Shows time since last screen unlock (resets to 00:00:00 on each unlock)
-- **Today's Total**: Shows cumulative time from all completed laps
-- **Lap List**: Displays all laps for the day with their individual durations and times
-- **Visual Indicators**: Completed laps have green borders, current lap has blue border
-
-## Technical Details
-
-### Screen Lock Detection
-
-The app uses macOS system commands to detect screen lock/unlock events:
+## Development
 
 ```bash
-ps aux | grep -i 'ScreenSaverEngine' | grep -v grep
+yarn install --frozen-lockfile
+yarn tauri dev                         # the app, with live reload
+(cd src-tauri && cargo test --locked)  # the day and lap rules
+yarn site:serve                        # the website and its demo, on http://localhost:4173
 ```
 
-This approach works on macOS and can be extended for other platforms.
+A development build keeps its own history (in a `dev/` subfolder) and doesn't touch your login
+item, so it can run next to the copy you use.
 
-### Data Structure
-
-- **Lap**: Represents a single continuous session between lock/unlock events
-- **DayRecord**: Contains all laps for a single day with total duration
-- **CurrentStatus**: Real-time status showing current lap and total session duration
-
-### Architecture
-
-- **Frontend**: Single-page application with real-time updates
-- **Backend**: Rust service with Tauri commands for data management
-- **State Management**: Thread-safe in-memory state (`Arc<Mutex<>>`) persisted to a local JSON file
-- **Event System**: Background monitoring threads for screen lock/unlock and sleep/wake
-
-## Future Enhancements
-
-- [x] Persistent data storage (local JSON)
-- [x] Launch at login (autostart)
-- [x] Full per-day history
-- [x] Weekly, monthly, and yearly reports (in-app Reports tab)
-- [ ] Migrate storage to SQLite for large histories
-- [ ] Export functionality (CSV, PDF reports)
-- [ ] Goal setting and notifications
-- [ ] Cross-platform screen lock detection
-- [ ] Settings and preferences
-- [ ] Backup and sync functionality
+| Path | What |
+|---|---|
+| `src-tauri/src/lib.rs` | The backend: lock and sleep detection, laps, days, saving |
+| `src/` | The popover (`popover.ts`), the full window (`main.ts`) and Reports (`reports.ts`) |
+| `site/` | The website; `site/demo/` runs `src/` against a simulated backend |
+| `.cursor/rules/` | Design notes: the day lifecycle, the menu-bar windows, code conventions |
+| `scripts/` | Release helpers, icon drawing, third-party notices |
+| `docs/RELEASING.md` | How releases are cut, and the repository settings they rely on |
 
 ## Contributing
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests if applicable
-5. Submit a pull request
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md); please
+report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## Credits
 
-This project was designed and built with [**Cursor**](https://cursor.com) — the AI-first
-code editor. Cursor's AI pair-programming was used throughout to architect the day/session
-lifecycle, the macOS system-event detection, the local persistence layer, and the
-TypeScript UI. Project conventions for the AI assistant live in [`.cursor/rules/`](.cursor/rules).
+Built with [Tauri](https://tauri.app), Rust and plain TypeScript. The open-source components
+shipped in the app are listed, with their licences, in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-🖱️ Built with Cursor.
+This project was designed and built with [**Cursor**](https://cursor.com), the AI-first code
+editor. Project conventions for the AI assistant live in [`.cursor/rules/`](.cursor/rules).
+
+"Screen Time" in macOS is Apple's own feature; this project is not affiliated with Apple.
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Support
-
-For issues and feature requests, please create an issue in the repository.
+[MIT](LICENSE) © 2026 Abhishek Thorat

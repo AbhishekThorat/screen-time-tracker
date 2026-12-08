@@ -22,3 +22,14 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# The website build (published by .github/workflows/pages.yml, never committed)
+site/dist
+
+# Personal tool settings: may hold local paths and permissions
+.claude/settings.local.json
+*.local.json
+.env*
+
+# Screen recordings
+*.mov
